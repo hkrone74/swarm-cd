@@ -8,7 +8,8 @@
 # Das Skript läuft innen losgelöst und schreibt in eine Datei; ein langer `docker exec` verliert
 # hinter manchem Docker-Socket (Devcontainer) seine Ausgabe.
 set -eu
-NAME=scd-pruefstand
+NAME=${NAME:-scd-pruefstand}
+SKRIPT=${SKRIPT:-pruefen.sh}  # pruefen-862.sh: Tag als Ref, values aus dem Instanz-Repo (#862, #865)
 HIER=$(cd "$(dirname "$0")" && pwd)
 QUELLE=$(dirname "$HIER")
 DIND=docker:29-dind
@@ -29,13 +30,14 @@ innen() {  # innen <log> <befehl> — losgelöst ausführen, Log mitlesen, Rück
     sleep 3
     docker exec $NAME sh -c "tail -n +$((zeile + 1)) /tmp/$1.log" 2>/dev/null
     zeile=$(docker exec $NAME sh -c "wc -l < /tmp/$1.log" 2>/dev/null || echo "$zeile")
-    rc=$(docker exec $NAME cat /tmp/$1.rc 2>/dev/null) && break
+    # erst ein nicht-leerer Wert zählt: die Datei entsteht vor ihrem Inhalt
+    rc=$(docker exec $NAME cat /tmp/$1.rc 2>/dev/null) && [ -n "$rc" ] && break
   done
   docker exec $NAME sh -c "tail -n +$((zeile + 1)) /tmp/$1.log" 2>/dev/null
   return "$rc"
 }
 
-tar -C "$HIER" -cf - pruefen.sh | docker exec -i $NAME tar -xf - -C /
+tar -C "$HIER" -cf - "$SKRIPT" | docker exec -i $NAME tar -xf - -C /
 if [ $# -ge 1 ]; then
   ABBILD=$1
 else
@@ -47,7 +49,7 @@ else
 fi
 
 set +e
-innen pruefen "sh /pruefen.sh $ABBILD"
+innen pruefen "sh /$SKRIPT $ABBILD"
 rc=$?
 set -e
 

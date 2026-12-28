@@ -262,6 +262,67 @@ secrets:
 ```
 Note: if running swarmcd as a user other than root, modify the docker config mount path to match.
 
+## Deploy from a tag with values from another repo
+
+A stack can follow a tag instead of a branch, and take its values from a
+second repo, for example an instance repo per site, while the compose file
+comes from a product repo. Decision and reasons:
+[docs/adr/0001](docs/adr/0001-instanzwerte-aus-dem-instanz-repo.md).
+
+```yaml
+# repos.yaml
+produkt:
+  url: "https://git.example/platform.git"
+instanz:
+  url: "https://git.example/site-instance.git"
+# stacks.yaml
+eingang:
+  repo: produkt
+  tag: v0.3.0            # instead of branch; set exactly one of both
+  compose_file: stacks/eingang.yml
+  values_repo: instanz   # without: values_file is read from repo, as before
+  values_branch: main    # default main
+  values_file: cluster/basis/values.yaml
+```
+
+- **Tags** are fetched with force every round. Annotated tags are resolved to
+  their commit, and a moved tag is followed. A commit on a branch does not
+  deploy a stack that follows a tag.
+- **Values repos** are fetched once per round before the stacks are updated,
+  and the values files are read from the branch head without touching the
+  checkout. Stacks sharing a values repo run in parallel up to `concurrency`.
+  The revision of such a stack is `<stack commit>+<values commit>`, in the UI,
+  in `swarmcd_stack_deployed_info` and in the `state_file`. With
+  `deploy_only_on_change`, a commit in the values repo deploys only the
+  stacks whose rendered result changes.
+- **Configs** with a `file:` are rendered with the values only when marked,
+  because many config files carry `{{ }}` of their own. The mark is removed
+  before deploying. Rendering happens before `auto_rotate`, so a changed
+  value gives the config a new name and the service new tasks.
+
+  ```yaml
+  configs:
+    gruss:
+      file: ./gruss.txt
+      x-values: true                    # rendered with {{ .Values.… }}
+    alertmanager:
+      file: ./alertmanager.yml
+      x-values:
+        delims: ["[[", "]]"]            # [[ .Values.… ]]; its own {{ }} stay
+  ```
+- **External secrets** take their name from the values:
+  `name: "{{ .Values.secrets.token }}"`. To renew a secret, create it under a
+  new name and change the name in the values.
+- **A missing value is an error**, as is a values file that cannot be read or
+  parsed: the stack keeps running as last deployed and `swarmcd_stack_failing`
+  goes to 1. (Upstream renders a missing key as `<no value>`.)
+- With `values_file`, the **whole compose file is a template, comments
+  included**. Write a literal `{{` in a comment, or a Swarm placeholder such as
+  `{{.Node.Hostname}}`, as `{{"{{"}}`.
+
+`stacks.yaml` is read at start only: a new tag there needs a restart of
+SwarmCD.
+
 ## Prometheus metrics
 
 SwarmCD serves metrics on `/metrics` of the web server (`address`), per stack:

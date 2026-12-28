@@ -7,7 +7,9 @@ import (
 	"sync"
 
 	"github.com/go-git/go-git/v5"
+	gitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 )
 
@@ -54,32 +56,38 @@ func newStackRepo(name string, path string, url string, auth *http.BasicAuth) (*
 	}, nil
 }
 
-func (repo *stackRepo) pullChanges(branch string) (revision string, err error) {
-	log := logger.With(slog.String("repo", repo.name), slog.String("branch", branch))
+// gitRef names what a stack follows: a branch or a tag (exactly one of both)
+type gitRef struct {
+	branch string
+	tag    string
+}
 
-	log.Debug("getting repo worktree...")
-	workTree, err := repo.gitRepoObject.Worktree()
-	if err != nil {
-		return "", fmt.Errorf("could not get %s repo worktree: %w", repo.name, err)
+func (ref gitRef) String() string {
+	if ref.tag != "" {
+		return "tag " + ref.tag
 	}
+	return "branch " + ref.branch
+}
 
-	log.Debug("checking out branch...")
-	err = workTree.Checkout(&git.CheckoutOptions{
-		Branch: plumbing.ReferenceName("refs/remotes/origin/" + branch),
-		Force:  true,
+func (ref gitRef) referenceName() plumbing.ReferenceName {
+	if ref.tag != "" {
+		return plumbing.NewTagReferenceName(ref.tag)
+	}
+	return plumbing.NewRemoteReferenceName("origin", ref.branch)
+}
+
+// fetch gets all branches and tags from origin. Tags are fetched with
+// force, so a moved tag is followed too.
+func (repo *stackRepo) fetch() error {
+	err := repo.gitRepoObject.Fetch(&git.FetchOptions{
+		RemoteName: "origin",
+		Auth:       repo.auth,
+		RefSpecs: []gitconfig.RefSpec{
+			"+refs/heads/*:refs/remotes/origin/*",
+			"+refs/tags/*:refs/tags/*",
+		},
+		Force: true,
 	})
-	if err != nil {
-		return "", fmt.Errorf("could not checkout branch %s in %s: %w", branch, repo.name, err)
-	}
-
-	pullOptions := &git.PullOptions{
-		ReferenceName: plumbing.NewBranchReferenceName(branch),
-		RemoteName:    "origin",
-		Auth:          repo.auth,
-	}
-
-	log.Debug("pulling changes...")
-	err = workTree.Pull(pullOptions)
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		// we get this error when provided creds are invalid
 		// which can mislead users into thinking they
@@ -87,14 +95,46 @@ func (repo *stackRepo) pullChanges(branch string) (revision string, err error) {
 		if err.Error() == "authentication required" {
 			err = fmt.Errorf("authentication failed")
 		}
-		return "", fmt.Errorf("could not pull %s branch in %s repo: %w", branch, repo.name, err)
+		return fmt.Errorf("could not fetch %s repo: %w", repo.name, err)
 	}
+	return nil
+}
 
-	log.Debug("getting revision...")
-	ref, err := repo.gitRepoObject.Head()
+// resolve returns the commit a ref points to. Annotated tags are peeled.
+func (repo *stackRepo) resolve(ref gitRef) (*object.Commit, error) {
+	hash, err := repo.gitRepoObject.ResolveRevision(plumbing.Revision(ref.referenceName()))
 	if err != nil {
-		return "", fmt.Errorf("could not get HEAD commit hash of %s branch in %s repo: %w", branch, repo.name, err)
+		return nil, fmt.Errorf("could not resolve %s in %s repo: %w", ref, repo.name, err)
 	}
-	// return HEAD commit short hash
-	return ref.Hash().String()[:8], nil
+	commit, err := repo.gitRepoObject.CommitObject(*hash)
+	if err != nil {
+		return nil, fmt.Errorf("could not read commit of %s in %s repo: %w", ref, repo.name, err)
+	}
+	return commit, nil
+}
+
+// pullChanges fetches and checks out the commit the ref points to
+// (detached). Local changes in the checkout (rendered compose and config
+// files) are thrown away.
+func (repo *stackRepo) pullChanges(ref gitRef) (revision string, err error) {
+	log := logger.With(slog.String("repo", repo.name), slog.String("ref", ref.String()))
+
+	log.Debug("fetching changes...")
+	if err = repo.fetch(); err != nil {
+		return "", err
+	}
+	commit, err := repo.resolve(ref)
+	if err != nil {
+		return "", err
+	}
+	log.Debug("checking out...", "commit", commit.Hash.String()[:8])
+	workTree, err := repo.gitRepoObject.Worktree()
+	if err != nil {
+		return "", fmt.Errorf("could not get %s repo worktree: %w", repo.name, err)
+	}
+	err = workTree.Checkout(&git.CheckoutOptions{Hash: commit.Hash, Force: true})
+	if err != nil {
+		return "", fmt.Errorf("could not checkout %s in %s: %w", ref, repo.name, err)
+	}
+	return commit.Hash.String()[:8], nil
 }

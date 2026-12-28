@@ -241,7 +241,7 @@ fi
 if [ "$(docker config ls --format '{{.Name}}' | grep '^app-fest-')" = "$fest_vorher" ] && [ "$(aufgaben app_nebendienst)" = "$neben_vorher" ]; then
   ok "unveränderte Config $fest_vorher bleibt, nebendienst nicht neu gestartet"
 else
-  nok "unveränderte Config oder nebendienst hat sich bewegt"
+  nok "unveränderte Config oder nebendienst hat sich bewegt: fest $fest_vorher → $(docker config ls --format '{{.Name}}' | grep '^app-fest-' | tr '\n' ' '), Aufgaben '$neben_vorher' → '$(aufgaben app_nebendienst)'"
 fi
 
 # --- 5: Neustart von swarm-cd rollt nicht aus ---------------------------------------------------

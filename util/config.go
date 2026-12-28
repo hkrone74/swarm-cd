@@ -11,6 +11,9 @@ import (
 type StackConfig struct {
 	Repo                 string
 	Branch               string
+	Tag                  string
+	ValuesRepo           string   `mapstructure:"values_repo"`
+	ValuesBranch         string   `mapstructure:"values_branch"`
 	ComposeFile          string   `mapstructure:"compose_file"`
 	ValuesFile           string   `mapstructure:"values_file"`
 	SopsFiles            []string `mapstructure:"sops_files"`

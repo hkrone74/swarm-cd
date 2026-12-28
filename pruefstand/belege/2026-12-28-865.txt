@@ -1,0 +1,130 @@
+# Redmine #865, 28.12.2026 — Stand dieses Branches, Prüfstände parallel gelaufen
+
+## SKRIPT=pruefen-862.sh pruefstand/start.sh
+
+== Aufbau
+swarm-cd: localhost:5000/swarm-cd:pruefstand
+
+== 1 · Stack von Tag v1.0.0, values aus dem Instanz-Repo
+BESTANDEN      app ausgerollt mit Revision c80dddcc+9168b372 (Produkt-Tag + Instanz-Commit)
+BESTANDEN      Compose und file:-Config gerendert: SITE=ssk, /gruss.txt = 'Gruss an ssk: hallo'
+BESTANDEN      unmarkierte Config regeln.yml bleibt wörtlich ({{ $labels.instance }})
+BESTANDEN      external Secret app_token_a (Name aus values) eingehängt, Inhalt geheim-a
+
+== 2 · Commit auf main ohne neuen Tag rollt nicht aus
+BESTANDEN      main steht auf eeb160a4, app bleibt auf v1.0.0 (PRODUKT_STAND=1, deploys_total 1)
+
+== 3 · neuer Tag v1.1.0 (annotiert): stacks.yaml ändern, swarm-cd neu starten
+BESTANDEN      Tag allein ändert nichts, solange stacks.yaml auf v1.0.0 steht
+BESTANDEN      nach Neustart mit tag: v1.1.0 ausgerollt: eeb160a4+9168b372, PRODUKT_STAND=2
+
+== 4 · nur values ändern: neue Config, neue Task
+BESTANDEN      ausgerollt mit eeb160a4+83fea867, /gruss.txt = 'servus'
+BESTANDEN      Config app-gruss-88ec8d1a → app-gruss-d03a5b1e, app-regeln-3060f001 bleibt, neue Task
+
+== 5 · Commit im Instanz-Repo, der die values nicht ändert, rollt nicht aus
+BESTANDEN      Instanz-Commit f18c3323 ohne Wirkung auf den Stack: deploys_total bleibt 2 (Revision bleibt eeb160a4+83fea867)
+
+== 6 · Secret erneuern: Name in values von app_token_a auf app_token_b
+BESTANDEN      app_app hängt app_token_b ein, liest geheim-b
+
+== 7 · fehlender Wert ist ein Fehler, der laufende Stand bleibt
+BESTANDEN      failing = 1: map has no entry for key \
+BESTANDEN      app läuft weiter mit dem letzten Stand
+BESTANDEN      nach Korrektur failing = 0
+
+== 8 · Tag v1.1.0 wird verschoben (force push)
+Updated tag 'v1.1.0' (was 2a6ff25)
+BESTANDEN      verschobener Tag wird nachgezogen (Revision 010981a6+829977ae)
+
+== 9 · Config mit x-values: {delims: ["[[", "]]"]}
+BESTANDEN      /alarm.yml: Wert aus [[ ]] eingesetzt, eigenes {{ .CommonLabels.alertname }} wörtlich
+BESTANDEN      Wertänderung kommt über [[ ]] an: neben-alarm-19b612a6 
+
+== 10 · zwei Stacks am Instanz-Repo: einmal holen je Runde, dieselbe Revision
+BESTANDEN      in 30s: 3 Runden, 3 × 'fetching values...' (einmal je Runde, nicht je Stack)
+BESTANDEN      geprüft: app 010981a6+f8656dc3, neben 010981a6+f8656dc3, beide mit Instanz-Commit f8656dc3
+BESTANDEN      ausgerollt: neben 010981a6+f8656dc3, app bleibt 010981a6+829977ae (mail ändert app nicht)
+
+== Kennzahlen am Ende
+swarmcd_stack_deployed_info{revision="010981a6+829977ae",stack="app"} 1
+swarmcd_stack_deployed_info{revision="010981a6+f8656dc3",stack="neben"} 1
+swarmcd_stack_deploys_total{stack="app"} 4
+swarmcd_stack_deploys_total{stack="neben"} 1
+swarmcd_stack_failing{stack="app"} 0
+swarmcd_stack_failing{stack="neben"} 0
+swarmcd_stack_failures_total{stack="app"} 1
+swarmcd_stack_failures_total{stack="neben"} 0
+swarmcd_stack_last_check_timestamp_seconds{stack="app"} 1.798449828e+09
+swarmcd_stack_last_check_timestamp_seconds{stack="neben"} 1.798449828e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="app"} 1.798449778e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="neben"} 1.798449788e+09
+swarmcd_stack_last_failure_timestamp_seconds{stack="app"} 1.798449758e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="app"} 1.798449828e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="neben"} 1.798449828e+09
+
+URTEIL: BESTANDEN
+
+## pruefstand/start.sh (pruefen.sh, #93) gegen denselben Stand
+
+== Aufbau
+swarm-cd: localhost:5000/swarm-cd:pruefstand
+swarm-cd hat app und pr mit e713979f ausgerollt
+
+== 4 · Commit ohne Stack-Änderung rollt nicht aus
+BESTANDEN      drei Runden nach 0d98b2b4: deploys_total bleibt 1
+BESTANDEN      Log: 'stack unchanged since last deploy, skipping'
+
+== 1 · Pull nach dem Zurückschreiben der Compose-Datei
+BESTANDEN      cd0c2caf ausgerollt, obwohl die Datei im Checkout verändert war
+BESTANDEN      nebendienst hat STAND=2
+
+== 2 · Abbild von Shepherd bleibt beim Ausrollen stehen
+Shepherd hat nachgezogen: sha256:2e4e77a7c82fb3f027f5a07b110d7ca571138300754c5668cd2e72614d605e0b → sha256:28d09cc9f43e1abd126aba6de91dd384a8216f90321f017e2b0b1663eccb7035
+BESTANDEN      fcbe8729 ausgerollt (NEU=1), Digest bleibt sha256:28d09cc9f43e1abd126aba6de91dd384a8216f90321f017e2b0b1663eccb7035
+
+== 3 · geänderte Config bekommt neuen Namen, unveränderte nicht
+BESTANDEN      app_app liest 'hallo zwei' (Config vorher: app-gruss-aee97cb3 )
+BESTANDEN      unveränderte Config app-fest-c25e7f82 bleibt, nebendienst nicht neu gestartet
+
+== 5 · Neustart von swarm-cd rollt nichts aus (state_file)
+BESTANDEN      neue Task mkp0v2tbnyiumroyduaahbarg: nur 'skipping', kein 'deploying stack'; deployed_at bleibt 2026-12-28T09:22:17.167273679Z
+BESTANDEN      deployed_info nach Neustart weiter bf5543b4 (aus state_file)
+
+== 6 · Kennzahlen: Fehler und Erholung
+BESTANDEN      swarmcd_stack_failing{stack=app} = 1, failures_total = 1
+BESTANDEN      pr unberührt: failing = 0
+BESTANDEN      nach Reparatur failing = 0
+
+== 7 · --prune nur, wo eingeschaltet
+BESTANDEN      pr (prune: true): pr_b entfernt
+BESTANDEN      app (ohne prune): app_weg bleibt
+
+== Kennzahlen am Ende
+swarmcd_stack_deployed_info{revision="aebef526",stack="app"} 1
+swarmcd_stack_deployed_info{revision="aebef526",stack="pr"} 1
+swarmcd_stack_deploys_total{stack="app"} 1
+swarmcd_stack_deploys_total{stack="pr"} 1
+swarmcd_stack_failing{stack="app"} 0
+swarmcd_stack_failing{stack="pr"} 0
+swarmcd_stack_failures_total{stack="app"} 1
+swarmcd_stack_failures_total{stack="pr"} 0
+swarmcd_stack_last_check_timestamp_seconds{stack="app"} 1.798449805e+09
+swarmcd_stack_last_check_timestamp_seconds{stack="pr"} 1.798449805e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="app"} 1.798449805e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="pr"} 1.798449805e+09
+swarmcd_stack_last_failure_timestamp_seconds{stack="app"} 1.798449785e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="app"} 1.798449805e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="pr"} 1.798449805e+09
+
+URTEIL: BESTANDEN
+
+## Zum Vergleich: ssk f791a07, im selben Moment
+URTEIL: BESTANDEN
+
+## Hinweis zu pruefen.sh, Punkt 3
+# Gegen diesen Stand bzw. den Prototyp aus #862 war Punkt 3 in 2 von 6 Läufen NICHT BESTANDEN
+# ('unveränderte Config oder nebendienst hat sich bewegt'), ssk in 3 Läufen nie. In beiden
+# Fällen zeigen die Task-Zeitstempel keinen Neustart des nebendienst in Punkt 3, und app-fest gab
+# es nur einmal. Seither gibt Punkt 3 bei einem Fehlschlag beide Werte aus; die drei Läufe
+# danach waren BESTANDEN. Ursache offen.
