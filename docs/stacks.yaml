@@ -11,6 +11,9 @@ stack-name:
   # The repo branch to checkout from the stack repo
   # before deploying or updating stack
   branch: main
+  # Or a tag instead of a branch (set exactly one of both).
+  # Annotated tags are resolved, moved tags are followed.
+  # tag: v1.2.0
   # The path to the docker compose file where stack
   # is defined
   compose_file: /path/to/compose.yaml
@@ -18,6 +21,20 @@ stack-name:
   # compose file as a Go template. If empty, compose
   # file will be treated as a regular compose file
   values_file: /path/to/values.yaml
+  # Read values_file from another repo (from repos.yaml),
+  # e.g. an instance repo, instead of the stack repo. It is
+  # fetched once per round; the revision of the stack becomes
+  # <stack commit>+<values commit>. A missing value or an
+  # unreadable values file fails the stack.
+  # With values_file the whole compose file is a template,
+  # comments included: write a literal {{ as {{"{{"}}.
+  # file: configs are rendered only when marked in the compose
+  # file, before auto_rotate:
+  #   x-values: true                  -> {{ .Values.x }}
+  #   x-values: {delims: ["[[", "]]"]} -> [[ .Values.x ]]
+  values_repo: instance-repo
+  # Branch of values_repo, default main
+  values_branch: main
   # Paths to files encrypted using sops to decrypt
   # before updating stack
   sops_files:

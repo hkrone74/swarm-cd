@@ -25,6 +25,9 @@ type swarmStack struct {
 	discoverSecrets      bool
 	alwaysPullContainers *bool
 	prune                bool
+	tag                  string
+	valuesRepo           *stackRepo
+	valuesBranch         string
 }
 
 func newSwarmStack(name string, repo *stackRepo, branch string, composePath string, sopsFiles []string, valuesFile string, discoverSecrets bool, alwaysPullContainers *bool) *swarmStack {
@@ -52,19 +55,31 @@ func newSwarmStackFromConfig(name string, repo *stackRepo, stackConfig *util.Sta
 		stackConfig.AlwaysPullContainers,
 	)
 	swarmStack.prune = stackConfig.Prune
+	swarmStack.tag = stackConfig.Tag
 	return swarmStack
 }
 
-func (swarmStack *swarmStack) updateStack() (revision string, deployed bool, err error) {
+// updateStack checks out the stack, renders and deploys it if it changed.
+// values is this round's snapshot of the stack's values repo, nil when the
+// stack has none.
+func (swarmStack *swarmStack) updateStack(values *valuesSnapshot) (revision string, deployed bool, err error) {
 	log := logger.With(
 		slog.String("stack", swarmStack.name),
-		slog.String("branch", swarmStack.branch),
+		slog.String("ref", swarmStack.ref().String()),
 	)
 
 	log.Debug("pulling changes...")
-	revision, err = swarmStack.repo.pullChanges(swarmStack.branch)
+	revision, err = swarmStack.repo.pullChanges(swarmStack.ref())
 	if err != nil {
 		return
+	}
+	if swarmStack.valuesRepo != nil {
+		if values == nil || values.err != nil {
+			_, err = values.file(swarmStack.valuesFile)
+			return "", false, fmt.Errorf("could not get values of stack %s: %w", swarmStack.name, err)
+		}
+		// both commits identify what is deployed
+		revision = revision + "+" + values.revision
 	}
 	log.Debug("changes pulled", "revision", revision)
 
@@ -74,16 +89,28 @@ func (swarmStack *swarmStack) updateStack() (revision string, deployed bool, err
 		return
 	}
 
+	var valuesMap map[string]any
 	if swarmStack.valuesFile != "" {
+		valuesMap, err = swarmStack.readValues(values)
+		if err != nil {
+			return
+		}
 		log.Debug("rendering template...")
-		stackBytes, err = swarmStack.renderComposeTemplate(stackBytes)
-	}
-	if err != nil {
-		return
+		stackBytes, err = renderTemplate(swarmStack.name, stackBytes, valuesMap, defaultDelims)
+		if err != nil {
+			return "", false, fmt.Errorf("could not render %s stack compose file: %w", swarmStack.name, err)
+		}
 	}
 
 	log.Debug("parsing stack content...")
 	stackContents, err := swarmStack.parseStackString([]byte(stackBytes))
+	if err != nil {
+		return
+	}
+
+	// before rotation: the hash and thus the config name follow the rendered content
+	log.Debug("rendering config templates...")
+	err = swarmStack.renderConfigTemplates(stackContents, valuesMap)
 	if err != nil {
 		return
 	}
@@ -158,24 +185,127 @@ func (swarmStack *swarmStack) readStack() ([]byte, error) {
 	return composeFileBytes, nil
 }
 
-func (swarmStack *swarmStack) renderComposeTemplate(templateContents []byte) ([]byte, error) {
-	valuesFile := path.Join(swarmStack.repo.path, swarmStack.valuesFile)
-	valuesBytes, err := os.ReadFile(valuesFile)
+func (swarmStack *swarmStack) ref() gitRef {
+	return gitRef{branch: swarmStack.branch, tag: swarmStack.tag}
+}
+
+// readValues reads the values file: from the snapshot of the values repo,
+// or from the stack's own checkout when it has none
+func (swarmStack *swarmStack) readValues(values *valuesSnapshot) (map[string]any, error) {
+	var valuesBytes []byte
+	var err error
+	if swarmStack.valuesRepo != nil {
+		valuesBytes, err = values.file(swarmStack.valuesFile)
+	} else {
+		valuesBytes, err = os.ReadFile(path.Join(swarmStack.repo.path, swarmStack.valuesFile))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("could not read %s stack values file: %w", swarmStack.name, err)
 	}
 	var valuesMap map[string]any
-	yaml.Unmarshal(valuesBytes, &valuesMap)
-	templ, err := template.New(swarmStack.name).Parse(string(templateContents[:]))
-	if err != nil {
-		return nil, fmt.Errorf("could not parse %s stack compose file as a Go template: %w", swarmStack.name, err)
+	if err = yaml.Unmarshal(valuesBytes, &valuesMap); err != nil {
+		return nil, fmt.Errorf("could not parse %s stack values file %s: %w", swarmStack.name, swarmStack.valuesFile, err)
 	}
-	var stackContents bytes.Buffer
-	err = templ.Execute(&stackContents, map[string]map[string]any{"Values": valuesMap})
+	return valuesMap, nil
+}
+
+var defaultDelims = [2]string{"{{", "}}"}
+
+// renderTemplate executes contents as a Go template with .Values. A missing
+// key is an error instead of "<no value>".
+func renderTemplate(name string, contents []byte, values map[string]any, delims [2]string) ([]byte, error) {
+	templ, err := template.New(name).Delims(delims[0], delims[1]).Option("missingkey=error").Parse(string(contents))
 	if err != nil {
-		return nil, fmt.Errorf("error rending %s stack compose template: %w", swarmStack.name, err)
+		return nil, fmt.Errorf("could not parse %s as a Go template: %w", name, err)
 	}
-	return stackContents.Bytes(), nil
+	var rendered bytes.Buffer
+	err = templ.Execute(&rendered, map[string]map[string]any{"Values": values})
+	if err != nil {
+		return nil, fmt.Errorf("could not render %s: %w", name, err)
+	}
+	return rendered.Bytes(), nil
+}
+
+// configTemplateKey marks a file: config whose file is rendered with the
+// values. Opt-in, because many config files (alert rules, Grafana, Alloy)
+// contain {{ }} of their own. The key is removed before deploying.
+const configTemplateKey = "x-values"
+
+// parseValuesMark reads the x-values key of a config: true renders with
+// {{ }}, {delims: [open, close]} with other delimiters, false not at all
+func parseValuesMark(mark any) (render bool, delims [2]string, err error) {
+	switch mark := mark.(type) {
+	case bool:
+		return mark, defaultDelims, nil
+	case map[string]any:
+		for key := range mark {
+			if key != "delims" {
+				return false, delims, fmt.Errorf("unknown key %q in %s", key, configTemplateKey)
+			}
+		}
+		list, ok := mark["delims"].([]any)
+		if !ok || len(list) != 2 {
+			return false, delims, fmt.Errorf("%s.delims must be a list of two strings", configTemplateKey)
+		}
+		for i, item := range list {
+			text, ok := item.(string)
+			if !ok || text == "" {
+				return false, delims, fmt.Errorf("%s.delims must be a list of two non-empty strings", configTemplateKey)
+			}
+			delims[i] = text
+		}
+		return true, delims, nil
+	default:
+		return false, delims, fmt.Errorf("%s must be true, false or {delims: [open, close]}", configTemplateKey)
+	}
+}
+
+// renderConfigTemplates renders every file: config marked with x-values in
+// place, so that rotation hashes the rendered content
+func (swarmStack *swarmStack) renderConfigTemplates(composeMap map[string]any, values map[string]any) error {
+	configs, ok := composeMap["configs"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	fileObjects, err := getFileObjects(configs)
+	if err != nil {
+		return err
+	}
+	objectsDir := path.Dir(path.Join(swarmStack.repo.path, swarmStack.composePath))
+	for configName, configMap := range fileObjects {
+		mark, ok := configMap[configTemplateKey]
+		if !ok {
+			continue
+		}
+		delete(configMap, configTemplateKey)
+		render, delims, err := parseValuesMark(mark)
+		if err != nil {
+			return fmt.Errorf("config %s of stack %s: %w", configName, swarmStack.name, err)
+		}
+		if !render {
+			continue
+		}
+		if values == nil {
+			return fmt.Errorf("config %s of stack %s is marked %s, but the stack has no values_file", configName, swarmStack.name, configTemplateKey)
+		}
+		configFilePath := path.Join(objectsDir, configMap["file"].(string))
+		contents, err := os.ReadFile(configFilePath)
+		if err != nil {
+			return fmt.Errorf("could not read config file %s: %w", configFilePath, err)
+		}
+		rendered, err := renderTemplate(configName, contents, values, delims)
+		if err != nil {
+			return fmt.Errorf("could not render config %s of stack %s: %w", configName, swarmStack.name, err)
+		}
+		fileInfo, err := os.Stat(configFilePath)
+		if err != nil {
+			return fmt.Errorf("could not stat config file %s: %w", configFilePath, err)
+		}
+		if err = os.WriteFile(configFilePath, rendered, fileInfo.Mode()); err != nil {
+			return fmt.Errorf("could not write rendered config file %s: %w", configFilePath, err)
+		}
+	}
+	return nil
 }
 
 func (swarmStack *swarmStack) parseStackString(stackContent []byte) (map[string]any, error) {
@@ -199,7 +329,7 @@ func (swarmStack *swarmStack) decryptSopsFiles(composeMap map[string]any) (err e
 	}
 	log := logger.With(
 		slog.String("stack", swarmStack.name),
-		slog.String("branch", swarmStack.branch),
+		slog.String("ref", swarmStack.ref().String()),
 	)
 	for _, sopsFile := range sopsFiles {
 		log.Debug("decrypting secret...", "secret", sopsFile)
@@ -275,7 +405,7 @@ func (swarmStack *swarmStack) rotateObjects(objects map[string]any, objectType s
 	for objectName, objectMap := range fileObjects {
 		log := logger.With(
 			slog.String("stack", swarmStack.name),
-			slog.String("branch", swarmStack.branch),
+			slog.String("ref", swarmStack.ref().String()),
 			slog.String(objectType, objectName),
 		)
 		objectFile := objectMap["file"].(string)

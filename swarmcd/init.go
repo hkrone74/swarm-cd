@@ -114,6 +114,9 @@ func initStacks() error {
 			return fmt.Errorf("error initializing %s stack, no such repo: %s", stack, stackConfig.Repo)
 		}
 		swarmStack := newSwarmStackFromConfig(stack, stackRepo, stackConfig, config.SopsSecretsDiscovery)
+		if err := configureRefAndValues(swarmStack, stackConfig); err != nil {
+			return fmt.Errorf("error initializing %s stack: %w", stack, err)
+		}
 		stacks = append(stacks, swarmStack)
 		stackStatus[stack] = &StackStatus{}
 		stackStatus[stack].RepoURL = stackRepo.url
@@ -134,6 +137,35 @@ func initDockerCli() (err error) {
 
 	if err != nil {
 		return fmt.Errorf("could not initialize docker cli object: %w", err)
+	}
+	return nil
+}
+
+// configureRefAndValues checks branch/tag and attaches the values repo
+func configureRefAndValues(swarmStack *swarmStack, stackConfig *util.StackConfig) error {
+	if stackConfig.Tag != "" && stackConfig.Branch != "" {
+		return fmt.Errorf("set either branch or tag, not both")
+	}
+	if stackConfig.Tag == "" && stackConfig.Branch == "" {
+		return fmt.Errorf("set branch or tag")
+	}
+	if stackConfig.ValuesRepo == "" {
+		if stackConfig.ValuesBranch != "" {
+			return fmt.Errorf("values_branch needs values_repo")
+		}
+		return nil
+	}
+	valuesRepo, ok := repos[stackConfig.ValuesRepo]
+	if !ok {
+		return fmt.Errorf("no such values repo: %s", stackConfig.ValuesRepo)
+	}
+	if stackConfig.ValuesFile == "" {
+		return fmt.Errorf("values_repo needs values_file")
+	}
+	swarmStack.valuesRepo = valuesRepo
+	swarmStack.valuesBranch = stackConfig.ValuesBranch
+	if swarmStack.valuesBranch == "" {
+		swarmStack.valuesBranch = "main"
 	}
 	return nil
 }

@@ -14,21 +14,29 @@ func Run() {
 	for {
 		logger.Info("starting update loop")
 		var waitGroup sync.WaitGroup
-		stacksChannel := make(chan *swarmStack, len(stacks))
+		jobs := make(chan stackJob, len(stacks))
 
 		// Start worker pool
 		logger.Debug(fmt.Sprintf("worker count: %d", config.Concurrency))
 		for range config.Concurrency {
-			go worker(stacksChannel, &waitGroup)
+			go worker(jobs, &waitGroup)
 		}
+
+		// Values repos once per round, before the workers: stacks sharing
+		// one then run in parallel and read the same snapshot
+		snapshots := fetchValues(stacks)
 
 		// Send stacks to workers
 		for _, swarmStack := range stacks {
 			logger.Debug(fmt.Sprintf("Queueing stack %s for update", swarmStack.name))
 			waitGroup.Add(1)
-			stacksChannel <- swarmStack
+			job := stackJob{stack: swarmStack}
+			if source, ok := swarmStack.valuesSource(); ok {
+				job.values = snapshots[source]
+			}
+			jobs <- job
 		}
-		close(stacksChannel)
+		close(jobs)
 
 		// Wait for all workers to complete
 		waitGroup.Wait()
@@ -38,20 +46,28 @@ func Run() {
 	}
 }
 
-func worker(workerStacks <-chan *swarmStack, waitGroup *sync.WaitGroup) {
-	for swarmStack := range workerStacks {
-		updateStackThread(swarmStack)
+// stackJob is one stack to update with this round's values snapshot
+type stackJob struct {
+	stack  *swarmStack
+	values *valuesSnapshot
+}
+
+func worker(jobs <-chan stackJob, waitGroup *sync.WaitGroup) {
+	for job := range jobs {
+		updateStackThread(job.stack, job.values)
 		waitGroup.Done()
 	}
 }
 
-func updateStackThread(swarmStack *swarmStack) {
+// updateStackThread locks only the stack's own repo; the values repo was
+// read before the workers started
+func updateStackThread(swarmStack *swarmStack, values *valuesSnapshot) {
 	repoLock := swarmStack.repo.lock
 	repoLock.Lock()
 	defer repoLock.Unlock()
 
 	logger.Debug(fmt.Sprintf("%s checking if stack needs to be updated", swarmStack.name))
-	revision, deployed, err := swarmStack.updateStack()
+	revision, deployed, err := swarmStack.updateStack(values)
 	metrics.recordCheck(swarmStack.name, deployed, revision, err, time.Now())
 	if err != nil {
 		stackStatus[swarmStack.name].Error = err.Error()
