@@ -53,5 +53,17 @@ repos:
 # defining a separate stacks.yaml file
 stacks:
 
+# Or read the stacks from a file in one of the repos, at the start
+# of every round: a new or changed stack is then a commit and needs
+# no restart. The file has the format of stacks.yaml. Excludes both
+# `stacks` above and a stacks.yaml file (an error at start).
+# A broken file or entry keeps the last valid one in force and sets
+# swarmcd_stacks_file_failing to 1. A removed stack keeps running in
+# the swarm, it is just no longer managed.
+# stacks_from:
+#   repo: instanz        # a repo from repos.yaml
+#   branch: main         # default main
+#   file: cluster/basis/stacks.yaml
+
 # The WEB UI address
 address: 0.0.0.0:8080

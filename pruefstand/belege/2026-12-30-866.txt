@@ -1,0 +1,200 @@
+# Redmine #866, 30.12.2026 — Stand dieses Branches, Prüfstände parallel gelaufen
+
+## go vet ./swarmcd/ ./util/ ./web/ ./cmd/ && go test ./...  (golang:1.22-alpine)
+
+?   	github.com/m-adawi/swarm-cd/cmd	[no test files]
+?   	github.com/m-adawi/swarm-cd/web	[no test files]
+ok  	github.com/m-adawi/swarm-cd/swarmcd	0.111s
+ok  	github.com/m-adawi/swarm-cd/util	0.017s
+
+## SKRIPT=pruefen-866.sh pruefstand/start.sh
+
+== Aufbau
+swarm-cd: localhost:5000/swarm-cd:pruefstand
+
+== 0 · stacks_from und eingehängte stacks.yaml zugleich: Fehler beim Start
+BESTANDEN      beendet mit 1: stacks_from and the stacks file /conf/stacks.yaml exclude each other
+
+== 1 · app kommt aus cluster/stacks.yaml im Instanz-Repo
+BESTANDEN      app ausgerollt mit 65e6210f+734b6bef
+BESTANDEN      swarmcd_stacks_file_failing 0, swarmcd_stacks_file_info{revision="734b6bef"}
+
+== 2 · tag von app in stacks.yaml auf v1.1.0: nächste Runde, ohne Neustart
+BESTANDEN      app auf ff70dfd2+c4e82b2f, STAND=2
+BESTANDEN      swarm-cd-Task f2skh5bj2dsqg6dbz96sqy8z4 unverändert: kein Neustart
+
+== 3 · neben wird in stacks.yaml eingetragen
+BESTANDEN      neben ausgerollt mit 65e6210f+e3f8bebb
+BESTANDEN      Log: 'neben stack added from the stacks file'
+
+== 4 · neben wird aus stacks.yaml gestrichen: läuft weiter, wird nicht mehr geprüft
+BESTANDEN      Log: msg="neben stack removed from the stacks file: no longer managed, it keeps running in the swarm"
+BESTANDEN      neben_neben läuft weiter im Swarm
+BESTANDEN      keine Kennzahlen, kein Eintrag in /stacks, nach dem Streichen 0 Logzeilen mit stack=neben
+
+== 5 · stacks.yaml kaputt (YAML): letzter gültiger Satz bleibt, Fehler sichtbar
+BESTANDEN      swarmcd_stacks_file_failing 1, Revision feccda46
+BESTANDEN      Log: could not parse stacks file cluster/stacks.yaml at feccda46, keeping the last valid set of 1 stacks: While parsing config: yaml: line 2: did not find expected ',' or ']'
+BESTANDEN      app wird weiter geprüft und bleibt auf v1.1.0
+BESTANDEN      nach der Korrektur failing 0
+
+== 6 · ein ungültiger Eintrag reißt die anderen nicht mit
+BESTANDEN      neben wieder verwaltet, geprüft mit ff70dfd2+43b1cbd7 trotz ungültiger Einträge (ausgerollt bleibt 65e6210f+e3f8bebb, Inhalt gleich)
+no such service: kaputt_app
+no such service: zwei_app
+BESTANDEN      swarmcd_stacks_file_failing 1; kaputt und zwei nicht ausgerollt
+BESTANDEN      Log: stacks file cluster/stacks.yaml at 43b1cbd7: invalid entry for kaputt stack: no such repo: gibtsnicht
+BESTANDEN      Log: stacks file cluster/stacks.yaml at 43b1cbd7: invalid entry for zwei stack: set either branch or tag, not both
+BESTANDEN      nach der Korrektur failing 0
+
+== 7 · Neustart von swarm-cd mit stacks_from rollt nichts aus (state_file)
+BESTANDEN      neue Task g98t1lqwez3phaj3sdyaao9st: app und neben nur 'skipping', kein 'deploying stack'
+
+== 8 · Instanz-Repo trägt stacks.yaml und values: einmal holen je Runde
+BESTANDEN      in 30s: 3 Runden, 3 × 'fetching stacks file', 0 × 'fetching values...'
+
+== Kennzahlen am Ende
+swarmcd_stack_deployed_info{revision="65e6210f+e3f8bebb",stack="neben"} 1
+swarmcd_stack_deployed_info{revision="ff70dfd2+c4e82b2f",stack="app"} 1
+swarmcd_stack_deploys_total{stack="app"} 0
+swarmcd_stack_deploys_total{stack="neben"} 0
+swarmcd_stack_failing{stack="app"} 0
+swarmcd_stack_failing{stack="neben"} 0
+swarmcd_stack_failures_total{stack="app"} 0
+swarmcd_stack_failures_total{stack="neben"} 0
+swarmcd_stack_last_check_timestamp_seconds{stack="app"} 1.798629604e+09
+swarmcd_stack_last_check_timestamp_seconds{stack="neben"} 1.798629604e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="app"} 1.798629448e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="neben"} 1.798629459e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="app"} 1.798629604e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="neben"} 1.798629604e+09
+swarmcd_stacks_file_failing 0
+swarmcd_stacks_file_info{revision="9900cc7f"} 1
+swarmcd_stacks_file_last_success_timestamp_seconds 1.7986296045424366e+09
+
+URTEIL: BESTANDEN
+
+## SKRIPT=pruefen-862.sh pruefstand/start.sh
+
+== Aufbau
+swarm-cd: localhost:5000/swarm-cd:pruefstand
+
+== 1 · Stack von Tag v1.0.0, values aus dem Instanz-Repo
+BESTANDEN      app ausgerollt mit Revision bfc654e2+0c800072 (Produkt-Tag + Instanz-Commit)
+BESTANDEN      Compose und file:-Config gerendert: SITE=ssk, /gruss.txt = 'Gruss an ssk: hallo'
+BESTANDEN      unmarkierte Config regeln.yml bleibt wörtlich ({{ $labels.instance }})
+BESTANDEN      external Secret app_token_a (Name aus values) eingehängt, Inhalt geheim-a
+
+== 2 · Commit auf main ohne neuen Tag rollt nicht aus
+BESTANDEN      main steht auf ea96d889, app bleibt auf v1.0.0 (PRODUKT_STAND=1, deploys_total 1)
+
+== 3 · neuer Tag v1.1.0 (annotiert): stacks.yaml ändern, swarm-cd neu starten
+BESTANDEN      Tag allein ändert nichts, solange stacks.yaml auf v1.0.0 steht
+BESTANDEN      nach Neustart mit tag: v1.1.0 ausgerollt: ea96d889+0c800072, PRODUKT_STAND=2
+
+== 4 · nur values ändern: neue Config, neue Task
+BESTANDEN      ausgerollt mit ea96d889+39a0348d, /gruss.txt = 'servus'
+BESTANDEN      Config app-gruss-88ec8d1a → app-gruss-d03a5b1e, app-regeln-3060f001 bleibt, neue Task
+
+== 5 · Commit im Instanz-Repo, der die values nicht ändert, rollt nicht aus
+BESTANDEN      Instanz-Commit 6de9b788 ohne Wirkung auf den Stack: deploys_total bleibt 2 (Revision bleibt ea96d889+39a0348d)
+
+== 6 · Secret erneuern: Name in values von app_token_a auf app_token_b
+BESTANDEN      app_app hängt app_token_b ein, liest geheim-b
+
+== 7 · fehlender Wert ist ein Fehler, der laufende Stand bleibt
+BESTANDEN      failing = 1: map has no entry for key \
+BESTANDEN      app läuft weiter mit dem letzten Stand
+BESTANDEN      nach Korrektur failing = 0
+
+== 8 · Tag v1.1.0 wird verschoben (force push)
+Updated tag 'v1.1.0' (was 69c8b28)
+BESTANDEN      verschobener Tag wird nachgezogen (Revision 183bdb77+79788e3f)
+
+== 9 · Config mit x-values: {delims: ["[[", "]]"]}
+BESTANDEN      /alarm.yml: Wert aus [[ ]] eingesetzt, eigenes {{ .CommonLabels.alertname }} wörtlich
+BESTANDEN      Wertänderung kommt über [[ ]] an: neben-alarm-19b612a6 
+
+== 10 · zwei Stacks am Instanz-Repo: einmal holen je Runde, dieselbe Revision
+BESTANDEN      in 30s: 3 Runden, 3 × 'fetching values...' (einmal je Runde, nicht je Stack)
+BESTANDEN      geprüft: app 183bdb77+8d86675d, neben 183bdb77+8d86675d, beide mit Instanz-Commit 8d86675d
+BESTANDEN      ausgerollt: neben 183bdb77+8d86675d, app bleibt 183bdb77+79788e3f (mail ändert app nicht)
+
+== Kennzahlen am Ende
+swarmcd_stack_deployed_info{revision="183bdb77+79788e3f",stack="app"} 1
+swarmcd_stack_deployed_info{revision="183bdb77+8d86675d",stack="neben"} 1
+swarmcd_stack_deploys_total{stack="app"} 4
+swarmcd_stack_deploys_total{stack="neben"} 1
+swarmcd_stack_failing{stack="app"} 0
+swarmcd_stack_failing{stack="neben"} 0
+swarmcd_stack_failures_total{stack="app"} 1
+swarmcd_stack_failures_total{stack="neben"} 0
+swarmcd_stack_last_check_timestamp_seconds{stack="app"} 1.798629607e+09
+swarmcd_stack_last_check_timestamp_seconds{stack="neben"} 1.798629607e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="app"} 1.798629557e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="neben"} 1.798629567e+09
+swarmcd_stack_last_failure_timestamp_seconds{stack="app"} 1.798629537e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="app"} 1.798629607e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="neben"} 1.798629607e+09
+
+URTEIL: BESTANDEN
+
+## pruefstand/start.sh (pruefen.sh, ohne stacks_from)
+
+== Aufbau
+swarm-cd: localhost:5000/swarm-cd:pruefstand
+swarm-cd hat app und pr mit 1e79bec2 ausgerollt
+
+== 4 · Commit ohne Stack-Änderung rollt nicht aus
+BESTANDEN      drei Runden nach 141fe8a8: deploys_total bleibt 1
+BESTANDEN      Log: 'stack unchanged since last deploy, skipping'
+
+== 1 · Pull nach dem Zurückschreiben der Compose-Datei
+BESTANDEN      0e9ebee4 ausgerollt, obwohl die Datei im Checkout verändert war
+BESTANDEN      nebendienst hat STAND=2
+
+== 2 · Abbild von Shepherd bleibt beim Ausrollen stehen
+Shepherd hat nachgezogen: sha256:9aba395d17fd3f7d0f562cc088802334e06fb030ad7379546939c5a330e66c17 → sha256:70f2bb30fbc8cac9ec1b1cb38a882326681675b1e64d75ff8571bd80a4f82b34
+BESTANDEN      a25e8041 ausgerollt (NEU=1), Digest bleibt sha256:70f2bb30fbc8cac9ec1b1cb38a882326681675b1e64d75ff8571bd80a4f82b34
+
+== 3 · geänderte Config bekommt neuen Namen, unveränderte nicht
+BESTANDEN      app_app liest 'hallo zwei' (Config vorher: app-gruss-aee97cb3 )
+BESTANDEN      unveränderte Config app-fest-c25e7f82 bleibt, nebendienst nicht neu gestartet
+
+== 5 · Neustart von swarm-cd rollt nichts aus (state_file)
+BESTANDEN      neue Task ytopumyrqu3kyrpwh8r7qnhgc: nur 'skipping', kein 'deploying stack'; deployed_at bleibt 2026-12-30T11:11:30.679233434Z
+BESTANDEN      deployed_info nach Neustart weiter a0ca2b43 (aus state_file)
+
+== 6 · Kennzahlen: Fehler und Erholung
+BESTANDEN      swarmcd_stack_failing{stack=app} = 1, failures_total = 1
+BESTANDEN      pr unberührt: failing = 0
+BESTANDEN      nach Reparatur failing = 0
+
+== 7 · --prune nur, wo eingeschaltet
+BESTANDEN      pr (prune: true): pr_b entfernt
+BESTANDEN      app (ohne prune): app_weg bleibt
+
+== Kennzahlen am Ende
+swarmcd_stack_deployed_info{revision="7781346b",stack="app"} 1
+swarmcd_stack_deployed_info{revision="7781346b",stack="pr"} 1
+swarmcd_stack_deploys_total{stack="app"} 1
+swarmcd_stack_deploys_total{stack="pr"} 1
+swarmcd_stack_failing{stack="app"} 0
+swarmcd_stack_failing{stack="pr"} 0
+swarmcd_stack_failures_total{stack="app"} 1
+swarmcd_stack_failures_total{stack="pr"} 0
+swarmcd_stack_last_check_timestamp_seconds{stack="app"} 1.798629159e+09
+swarmcd_stack_last_check_timestamp_seconds{stack="pr"} 1.798629159e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="app"} 1.798629159e+09
+swarmcd_stack_last_deploy_timestamp_seconds{stack="pr"} 1.798629159e+09
+swarmcd_stack_last_failure_timestamp_seconds{stack="app"} 1.798629139e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="app"} 1.798629159e+09
+swarmcd_stack_last_success_timestamp_seconds{stack="pr"} 1.798629159e+09
+
+URTEIL: BESTANDEN
+
+## Hinweis zu pruefen-866.sh, Punkt 6
+# Im ersten Lauf erwartete das Skript, dass neben nach dem Wiedereintragen neu ausgerollt
+# wird. neben.yml ist in v1.0.0 und v1.1.0 aber gleich, und state.json kennt den Inhalt
+# noch: deploy_only_on_change rollt zu Recht nicht aus. Seither prüft Punkt 6 die Revision
+# der Prüfung (/stacks) statt der des Ausrollens. Der Lauf oben ist der danach.

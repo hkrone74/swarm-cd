@@ -52,7 +52,9 @@ func (stack *swarmStack) valuesSource() (valuesSource, bool) {
 // fetchValues fetches every values repo used by the stacks once and reads
 // their values files from the tree of the branch head, without touching
 // the worktree (the same repo may be a stack repo checked out at a tag).
-func fetchValues(stacks []*swarmStack) map[valuesSource]*valuesSnapshot {
+// A repo already fetched in this round (the one with the stacks file) is
+// not fetched again.
+func fetchValues(stacks []*swarmStack, fetched *stackRepo) map[valuesSource]*valuesSnapshot {
 	wanted := map[valuesSource][]string{}
 	for _, stack := range stacks {
 		if source, ok := stack.valuesSource(); ok {
@@ -61,22 +63,26 @@ func fetchValues(stacks []*swarmStack) map[valuesSource]*valuesSnapshot {
 	}
 	snapshots := map[valuesSource]*valuesSnapshot{}
 	for source, files := range wanted {
-		snapshots[source] = readValuesSource(source, files)
+		snapshots[source] = readValuesSource(source, files, source.repo == fetched)
 	}
 	return snapshots
 }
 
-func readValuesSource(source valuesSource, files []string) *valuesSnapshot {
+func readValuesSource(source valuesSource, files []string, fetched bool) *valuesSnapshot {
 	log := logger.With(slog.String("values_repo", source.repo.name), slog.String("branch", source.branch))
 	snapshot := &valuesSnapshot{files: map[string][]byte{}, fileErrs: map[string]error{}}
 
 	source.repo.lock.Lock()
 	defer source.repo.lock.Unlock()
 
-	log.Debug("fetching values...")
-	if err := source.repo.fetch(); err != nil {
-		snapshot.err = err
-		return snapshot
+	if fetched {
+		log.Debug("values repo already fetched in this round")
+	} else {
+		log.Debug("fetching values...")
+		if err := source.repo.fetch(); err != nil {
+			snapshot.err = err
+			return snapshot
+		}
 	}
 	commit, err := source.repo.resolve(gitRef{branch: source.branch})
 	if err != nil {

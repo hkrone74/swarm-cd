@@ -1,6 +1,7 @@
 package util
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -29,6 +30,14 @@ type RepoConfig struct {
 	PasswordFile string `mapstructure:"password_file"`
 }
 
+// StacksFromConfig names a stacks file in one of the repos. SwarmCD reads
+// it at the start of every round instead of a stacks.yaml at start.
+type StacksFromConfig struct {
+	Repo   string
+	Branch string
+	File   string
+}
+
 type Config struct {
 	ReposPath            string                  `mapstructure:"repos_path"`
 	UpdateInterval       int                     `mapstructure:"update_interval"`
@@ -41,6 +50,7 @@ type Config struct {
 	AlwaysPullContainers bool                    `mapstructure:"always_pull_containers"`
 	DeployOnlyOnChange   bool                    `mapstructure:"deploy_only_on_change"`
 	StateFile            string                  `mapstructure:"state_file"`
+	StacksFrom           *StacksFromConfig       `mapstructure:"stacks_from"`
 }
 
 var Configs Config
@@ -58,13 +68,44 @@ func LoadConfigs() (err error) {
 			return fmt.Errorf("could not read repos file: %w", err)
 		}
 	}
-	if Configs.StackConfigs == nil {
+	if Configs.StacksFrom != nil {
+		err = checkStacksFrom(configsPath)
+		if err != nil {
+			return err
+		}
+	} else if Configs.StackConfigs == nil {
 		err = readStackConfigs(configsPath)
 		if err != nil {
 			return fmt.Errorf("could not load stacks file: %w", err)
 		}
 	}
 	validateConfig()
+	return nil
+}
+
+// checkStacksFrom validates stacks_from and makes sure no stacks are
+// configured beside it: neither stacks in config.yaml nor a stacks file
+func checkStacksFrom(path string) error {
+	from := Configs.StacksFrom
+	if from.Repo == "" || from.File == "" {
+		return fmt.Errorf("stacks_from needs repo and file")
+	}
+	if from.Branch == "" {
+		from.Branch = "main"
+	}
+	if Configs.StackConfigs != nil {
+		return fmt.Errorf("stacks_from and stacks in config.yaml exclude each other")
+	}
+	stacksViper := viper.New()
+	stacksViper.SetConfigName("stacks")
+	stacksViper.AddConfigPath(path)
+	err := stacksViper.ReadInConfig()
+	if err == nil {
+		return fmt.Errorf("stacks_from and the stacks file %s exclude each other", stacksViper.ConfigFileUsed())
+	}
+	if !errors.As(err, &viper.ConfigFileNotFoundError{}) {
+		return fmt.Errorf("stacks_from is set, and a stacks file is in the way: %w", err)
+	}
 	return nil
 }
 
@@ -124,4 +165,32 @@ func validateConfig() {
 		Logger.Warn(fmt.Sprintf("Invalid `config.concurrency value`, using default: %v", defaultWorkers))
 		Configs.Concurrency = defaultWorkers
 	}
+}
+
+// ParseStackConfigs reads stack configs in the format of stacks.yaml, as
+// readStackConfigs does (keys are case-insensitive, as with viper). An
+// entry that does not decode is returned in entryErrs and does not stop
+// the others; err is set only when the file as a whole is no YAML map.
+func ParseStackConfigs(data []byte) (stackConfigs map[string]*StackConfig, entryErrs map[string]error, err error) {
+	stacksViper := viper.New()
+	stacksViper.SetConfigType("yaml")
+	err = stacksViper.ReadConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, nil, err
+	}
+	stackConfigs = map[string]*StackConfig{}
+	entryErrs = map[string]error{}
+	for name, entry := range stacksViper.AllSettings() {
+		if _, ok := entry.(map[string]any); !ok {
+			entryErrs[name] = fmt.Errorf("stack %s must be a map", name)
+			continue
+		}
+		stackConfig := &StackConfig{}
+		if err := stacksViper.UnmarshalKey(name, stackConfig); err != nil {
+			entryErrs[name] = fmt.Errorf("stack %s: %w", name, err)
+			continue
+		}
+		stackConfigs[name] = stackConfig
+	}
+	return stackConfigs, entryErrs, nil
 }

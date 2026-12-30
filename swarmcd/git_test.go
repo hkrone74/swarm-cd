@@ -171,7 +171,7 @@ func TestFetchValuesFromBranchNotWorktree(t *testing.T) {
 
 	stack := &swarmStack{name: "app", repo: repo, valuesRepo: repo, valuesBranch: "main", valuesFile: "/values.yaml"}
 	other := &swarmStack{name: "fehlt", repo: repo, valuesRepo: repo, valuesBranch: "main", valuesFile: "gibtsnicht.yaml"}
-	snapshots := fetchValues([]*swarmStack{stack, other})
+	snapshots := fetchValues([]*swarmStack{stack, other}, nil)
 	if len(snapshots) != 1 {
 		t.Fatalf("one source expected, got %d", len(snapshots))
 	}
@@ -205,7 +205,7 @@ func TestUpdateStackDoesNotLockValuesRepo(t *testing.T) {
 	stack.valuesRepo, stack.valuesBranch = valuesRepo, "main"
 	stackStatus["app"] = &StackStatus{}
 	t.Cleanup(func() { delete(stackStatus, "app") })
-	snapshot := fetchValues([]*swarmStack{stack})[valuesSource{repo: valuesRepo, branch: "main"}]
+	snapshot := fetchValues([]*swarmStack{stack}, nil)[valuesSource{repo: valuesRepo, branch: "main"}]
 
 	valuesRepo.lock.Lock()
 	defer valuesRepo.lock.Unlock()

@@ -9,7 +9,7 @@
 # hinter manchem Docker-Socket (Devcontainer) seine Ausgabe.
 set -eu
 NAME=${NAME:-scd-pruefstand}
-SKRIPT=${SKRIPT:-pruefen.sh}  # pruefen-862.sh: Tag als Ref, values aus dem Instanz-Repo (#862, #865)
+SKRIPT=${SKRIPT:-pruefen.sh}  # pruefen-862.sh: Tag als Ref, values (#862, #865); pruefen-866.sh: stacks_from (#866)
 HIER=$(cd "$(dirname "$0")" && pwd)
 QUELLE=$(dirname "$HIER")
 DIND=docker:29-dind
