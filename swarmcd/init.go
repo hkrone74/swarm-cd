@@ -107,20 +107,25 @@ func createHTTPBasicAuth(repoName string) (*http.BasicAuth, error) {
 	}, nil
 }
 
+// initStacks sets up the stacks of stacks.yaml, where an invalid entry
+// stops SwarmCD. With stacks_from, the stacks come with the first round.
 func initStacks() error {
-	for stack, stackConfig := range config.StackConfigs {
-		stackRepo, ok := repos[stackConfig.Repo]
-		if !ok {
-			return fmt.Errorf("error initializing %s stack, no such repo: %s", stack, stackConfig.Repo)
+	if from := config.StacksFrom; from != nil {
+		if _, ok := repos[from.Repo]; !ok {
+			return fmt.Errorf("stacks_from: no such repo: %s", from.Repo)
 		}
-		swarmStack := newSwarmStackFromConfig(stack, stackRepo, stackConfig, config.SopsSecretsDiscovery)
-		if err := configureRefAndValues(swarmStack, stackConfig); err != nil {
+		stacksFile.register(metrics.registry)
+		logger.Info(fmt.Sprintf("reading stacks every round from %s in %s repo, branch %s", from.File, from.Repo, from.Branch))
+		return nil
+	}
+	for _, stack := range sortedKeys(config.StackConfigs) {
+		stackConfig := config.StackConfigs[stack]
+		swarmStack, err := newStack(stack, stackConfig)
+		if err != nil {
 			return fmt.Errorf("error initializing %s stack: %w", stack, err)
 		}
 		stacks = append(stacks, swarmStack)
-		stackStatus[stack] = &StackStatus{}
-		stackStatus[stack].RepoURL = stackRepo.url
-		metrics.initStack(stack, deployedStacks.deployed(stack))
+		manageStack(swarmStack, stackConfig)
 	}
 	return nil
 }

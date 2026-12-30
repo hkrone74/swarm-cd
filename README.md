@@ -321,7 +321,49 @@ eingang:
   `{{.Node.Hostname}}`, as `{{"{{"}}`.
 
 `stacks.yaml` is read at start only: a new tag there needs a restart of
-SwarmCD.
+SwarmCD, unless the stacks come from a repo (next section).
+
+## Read the stacks from a repo
+
+With `stacks_from` in `config.yaml`, SwarmCD reads the stacks from a file in
+one of its repos at the start of every round, instead of a `stacks.yaml` at
+start. A new tag, a new or a changed stack is then a commit, for example in
+the instance repo, and needs no restart. Decision and reasons:
+[docs/adr/0001](docs/adr/0001-instanzwerte-aus-dem-instanz-repo.md).
+
+```yaml
+# config.yaml
+stacks_from:
+  repo: instanz          # a repo from repos.yaml
+  branch: main           # default main
+  file: cluster/basis/stacks.yaml
+```
+
+The file has the format of `stacks.yaml`.
+
+- **Either `stacks_from` or `stacks`.** A mounted `stacks.yaml` or `stacks:`
+  in `config.yaml` beside `stacks_from` stops SwarmCD at start.
+- **Every round** SwarmCD fetches the repo, reads the file from the head of
+  the branch (without touching the checkout) and compares it with the stacks
+  it manages: a new entry adds a stack, a changed entry (`tag`,
+  `compose_file`, `values_file`, …) applies from this round.
+- **A removed entry** is no longer managed: the stack keeps running in the
+  swarm, SwarmCD stops checking it, drops it from the UI and its metrics, and
+  logs `… stack removed from the stacks file`. Remove the stack from the swarm
+  by hand (`docker stack rm`).
+- **A broken file** (no YAML, not readable, missing) leaves the last valid set
+  of stacks in force. **An invalid entry** (unknown `repo` or `values_repo`,
+  `branch` and `tag` together, a value of the wrong type) is checked on its
+  own: the other entries apply, and the stack it names keeps its last valid
+  entry, if it had one. Both are logged every round and set
+  `swarmcd_stacks_file_failing` to 1 until the file is fixed.
+- **`config.yaml` and `repos.yaml` stay fixed**, as they carry the settings
+  and credentials. A stack in the file may only name repos from
+  `repos.yaml`; a new repo still needs a restart of SwarmCD.
+- If the repo with the file is also a values repo, it is fetched once per
+  round for both.
+- With `deploy_only_on_change` and a `state_file`, a restart deploys nothing:
+  the stacks come back with the first round and are compared with the state.
 
 ## Prometheus metrics
 
@@ -336,6 +378,11 @@ SwarmCD serves metrics on `/metrics` of the web server (`address`), per stack:
 | `swarmcd_stack_last_deploy_timestamp_seconds` | last successful `docker stack deploy` |
 | `swarmcd_stack_deployed_info{revision}` | commit of the last successful deploy |
 | `swarmcd_stack_deploys_total`, `swarmcd_stack_failures_total` | counters |
+
+With `stacks_from`, also `swarmcd_stacks_file_failing` (1 if the stacks file
+could not be read or has an invalid entry), `swarmcd_stacks_file_info{revision}`
+(commit of the file read last) and
+`swarmcd_stacks_file_last_success_timestamp_seconds`.
 
 A stale `last_check` means the update loop is stuck; `failing` means a stack
 cannot be pulled, rendered or deployed. With `deploy_only_on_change` and a

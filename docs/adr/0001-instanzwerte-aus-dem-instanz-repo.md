@@ -1,6 +1,7 @@
 # ADR 0001 — Instanzwerte aus dem Instanz-Repo, Stacks von einem Tag
 
-**Status:** angenommen, 28.12.2026 — Redmine #865, Untersuchung #862
+**Status:** angenommen, 28.12.2026 — Redmine #865, Untersuchung #862; ergänzt 30.12.2026 um
+Punkt 6 — Redmine #866
 **Konzept:** http://redmine.ssk.internal/projects/board/wiki/Plattform-Bausteine, Grundsatz 1, *H7 Werte und Secrets*, *P3 Ausrollen*
 **Datenschutzrelevanz:** keine
 
@@ -17,6 +18,11 @@ Compose-Datei ein, nicht in `file:`-Configs. Ein fehlender Wert wurde stillschwe
 `<no value>`, und eine kaputte `values`-Datei fiel nicht auf.
 
 #862 hat die Erweiterung in einem Wegwerf-Swarm erprobt (`pruefstand/pruefen-862.sh`).
+
+Dazu kam, dass swarm-cd `stacks.yaml` nur beim Start las. Die Datei ist eine Swarm-Config mit
+handgezähltem Namen. Jeder neue Tag eines Stacks hieß deshalb: `tag` ändern, Config-Namen
+hochzählen, `cd` von Hand ausrollen. Renovate konnte Tags nicht hochziehen, ohne dass ein
+Mensch nachrollt.
 
 ## Entscheidung
 
@@ -39,6 +45,15 @@ Compose-Datei ein, nicht in `file:`-Configs. Ein fehlender Wert wurde stillschwe
 5. **Ein fehlender Wert ist ein Fehler** (`missingkey=error`), ebenso eine `values`-Datei, die
    sich nicht lesen oder parsen lässt. Der Stack läuft im alten Stand weiter, und
    `swarmcd_stack_failing` zeigt den Fehler.
+6. **`stacks.yaml` kann aus einem Repo kommen** (`stacks_from` in `config.yaml`: `repo`,
+   `branch`, Vorgabe `main`, `file`). swarm-cd liest die Datei zu Beginn jeder Runde aus dem
+   Commit, ohne den Worktree anzufassen, und gleicht sie mit den verwalteten Stacks ab. Ein
+   neuer Eintrag kommt dazu, ein geänderter gilt ab dieser Runde. Ein gestrichener wird nicht
+   mehr verwaltet, läuft aber im Swarm weiter. `stacks_from` und `stacks.yaml` bzw. `stacks:`
+   schließen sich aus. Geprüft wird **je Eintrag**: Ein ungültiger Eintrag behält seinen letzten
+   gültigen Stand, die übrigen gelten. Ist die ganze Datei kaputt, bleibt der letzte gültige
+   Satz. Beides zeigt `swarmcd_stacks_file_failing`. `config.yaml` und `repos.yaml` bleiben fest.
+   Ist das Repo mit `stacks.yaml` zugleich Values-Repo, wird es einmal je Runde geholt.
 
 ## Verworfen
 
@@ -50,6 +65,16 @@ Compose-Datei ein, nicht in `file:`-Configs. Ein fehlender Wert wurde stillschwe
   wirkungslos.
 - **Mehrere Stack-Dateien je Stack**, um Instanzunterschiede abzubilden: mit `values` unnötig.
 - **sops:** Secrets bleiben im Vault und kommen als Swarm-Secrets.
+- **Die ganze `stacks.yaml` verwerfen, sobald ein Eintrag ungültig ist.** Das ist einfacher,
+  aber dann hält ein Tippfehler in einem Stack auch den Versionssprung aller anderen auf.
+  Deshalb wird je Eintrag geprüft. Ganz verworfen wird die Datei nur, wenn sie sich nicht lesen
+  oder als YAML-Map parsen lässt.
+- **Gestrichene Stacks aus dem Swarm entfernen.** Ein versehentlich gelöschter Eintrag nähme
+  sonst den Dienst mit. Wie bisher beim Streichen aus `stacks.yaml` entfernt man den Stack von
+  Hand.
+- **Auch `repos.yaml` und `config.yaml` aus dem Repo lesen.** Sie tragen Zugangsdaten und die
+  Einstellungen des Dienstes selbst, darunter `stacks_from`. Ein neues Repo braucht deshalb
+  weiterhin ein Neu-Ausrollen von `cd`.
 
 ## Folgen
 
@@ -60,7 +85,13 @@ Compose-Datei ein, nicht in `file:`-Configs. Ein fehlender Wert wurde stillschwe
   werden (`{{"{{"}}`).
 - `auto_rotate` legt neue Configs an und räumt alte nicht ab. Mit `values` geschieht das
   häufiger. Alte Configs und Secrets entfernt man von Hand.
-- `stacks.yaml` liest swarm-cd weiterhin nur beim Start. Ein neuer Tag in `stacks.yaml` wirkt
-  deshalb erst nach einem Neustart von swarm-cd. Das Lesen aus dem Instanz-Repo ist #866.
+- Ohne `stacks_from` liest swarm-cd `stacks.yaml` nur beim Start, ein neuer Tag wirkt dann erst
+  nach einem Neustart. Mit `stacks_from` ist ein neuer Tag ein Commit im Instanz-Repo, und
+  Renovate kann ihn vorschlagen.
+- Mit `stacks_from` startet swarm-cd ohne Stacks und bekommt sie mit der ersten Runde. Ist das
+  Repo dann nicht erreichbar, verwaltet swarm-cd bis zur nächsten erfolgreichen Runde nichts.
+  Mit `deploy_only_on_change` und `state_file` rollt ein Neustart nichts neu aus.
+- Ein gestrichener Stack läuft unbeobachtet weiter, bis ihn jemand mit `docker stack rm`
+  entfernt. Das Log nennt ihn einmal, in der Runde, in der er verschwindet.
 - Stacks ohne `tag` und `values_repo` verhalten sich wie zuvor. Ausnahme: Ein fehlender Wert
   in einer `values_file` war bisher `<no value>` und ist jetzt ein Fehler.

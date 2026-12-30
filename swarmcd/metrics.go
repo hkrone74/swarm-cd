@@ -82,6 +82,61 @@ func (m *stackMetrics) recordCheck(stack string, deployed bool, revision string,
 	}
 }
 
+// removeStack deletes every series of a stack that is no longer managed
+func (m *stackMetrics) removeStack(stack string) {
+	labels := prometheus.Labels{"stack": stack}
+	for _, vec := range []*prometheus.GaugeVec{m.lastCheck, m.lastSuccess, m.lastFailure, m.lastDeploy, m.failing, m.deployedInfo} {
+		vec.DeletePartialMatch(labels)
+	}
+	m.deploys.DeletePartialMatch(labels)
+	m.failures.DeletePartialMatch(labels)
+}
+
+// stacksFileMetrics describe the stacks file read with stacks_from. They
+// are registered only when stacks_from is set.
+type stacksFileMetrics struct {
+	failing     prometheus.Gauge
+	lastSuccess prometheus.Gauge
+	info        *prometheus.GaugeVec
+}
+
+var stacksFile = newStacksFileMetrics()
+
+func newStacksFileMetrics() *stacksFileMetrics {
+	opts := func(name, help string) prometheus.GaugeOpts {
+		return prometheus.GaugeOpts{Namespace: "swarmcd", Subsystem: "stacks_file", Name: name, Help: help}
+	}
+	return &stacksFileMetrics{
+		failing:     prometheus.NewGauge(opts("failing", "1 if the stacks file of stacks_from could not be read or has an invalid entry; the last valid entries stay in force.")),
+		lastSuccess: prometheus.NewGauge(opts("last_success_timestamp_seconds", "Time the stacks file was last read without error.")),
+		info:        prometheus.NewGaugeVec(opts("info", "Commit of the stacks file read last."), []string{"revision"}),
+	}
+}
+
+func (m *stacksFileMetrics) register(registry *prometheus.Registry) {
+	registry.MustRegister(m.failing, m.lastSuccess, m.info)
+}
+
+func (m *stacksFileMetrics) failed(revision string) {
+	m.failing.Set(1)
+	m.setRevision(revision)
+}
+
+func (m *stacksFileMetrics) succeeded(revision string) {
+	m.failing.Set(0)
+	m.lastSuccess.SetToCurrentTime()
+	m.setRevision(revision)
+}
+
+// setRevision keeps the last known revision when the file could not be fetched
+func (m *stacksFileMetrics) setRevision(revision string) {
+	if revision == "" {
+		return
+	}
+	m.info.Reset()
+	m.info.WithLabelValues(revision).Set(1)
+}
+
 // MetricsHandler serves the metrics in the Prometheus text format
 func MetricsHandler() http.Handler {
 	return promhttp.HandlerFor(metrics.registry, promhttp.HandlerOpts{})

@@ -6,13 +6,18 @@ import (
 	"time"
 )
 
-var stackStatus = map[string]*StackStatus{}
-var stacks []*swarmStack
-
 func Run() {
 	logger.Info("starting SwarmCD")
 	for {
 		logger.Info("starting update loop")
+
+		// with stacks_from, the set of stacks may change here, before the
+		// workers start
+		var fetched *stackRepo
+		if config.StacksFrom != nil {
+			fetched = refreshStacks()
+		}
+
 		var waitGroup sync.WaitGroup
 		jobs := make(chan stackJob, len(stacks))
 
@@ -24,7 +29,7 @@ func Run() {
 
 		// Values repos once per round, before the workers: stacks sharing
 		// one then run in parallel and read the same snapshot
-		snapshots := fetchValues(stacks)
+		snapshots := fetchValues(stacks, fetched)
 
 		// Send stacks to workers
 		for _, swarmStack := range stacks {
@@ -69,17 +74,10 @@ func updateStackThread(swarmStack *swarmStack, values *valuesSnapshot) {
 	logger.Debug(fmt.Sprintf("%s checking if stack needs to be updated", swarmStack.name))
 	revision, deployed, err := swarmStack.updateStack(values)
 	metrics.recordCheck(swarmStack.name, deployed, revision, err, time.Now())
+	setStackStatus(swarmStack.name, revision, err)
 	if err != nil {
-		stackStatus[swarmStack.name].Error = err.Error()
 		logger.Error(err.Error())
 		return
 	}
-
-	stackStatus[swarmStack.name].Error = ""
-	stackStatus[swarmStack.name].Revision = revision
 	logger.Info(fmt.Sprintf("%s stack updates check done", swarmStack.name))
-}
-
-func GetStackStatus() map[string]*StackStatus {
-	return stackStatus
 }
