@@ -365,6 +365,17 @@ The file has the format of `stacks.yaml`.
 - With `deploy_only_on_change` and a `state_file`, a restart deploys nothing:
   the stacks come back with the first round and are compared with the state.
 
+## How the deployed compose file is written
+
+SwarmCD reads the compose file, renames rotated configs and secrets and
+writes it again for `docker stack deploy`. A string stays a string: if
+Docker would read a string back as something else, as a value or as a key,
+it is written in double quotes. Examples are `"-"` (else a nested list, as in
+`wget -O -`), `"null"`, `"~"`, `"1e3"`, `".inf"`, `"? a"`, `"<<"` and control
+characters. Whether a string needs it is tried with Docker's own compose
+parser, not taken from a list. All other strings are written as before, so a
+stack without such strings keeps its deploy hash.
+
 ## Prometheus metrics
 
 SwarmCD serves metrics on `/metrics` of the web server (`address`), per stack:
