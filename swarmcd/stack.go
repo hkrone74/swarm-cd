@@ -161,9 +161,10 @@ func (swarmStack *swarmStack) updateStack(values *valuesSnapshot) (revision stri
 }
 
 // marshalStack renders the compose map as it will be deployed. Map keys are
-// sorted, so the same content always gives the same bytes.
+// sorted, so the same content always gives the same bytes. Strings that
+// would not be read back as strings are double-quoted.
 func marshalStack(composeMap map[string]any) ([]byte, error) {
-	return yaml.Marshal(composeMap)
+	return marshalYAMLForDocker(composeMap)
 }
 
 // deployHash identifies what a deploy would apply: the final compose file
